@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
 <title>Clear view camera</title>
 <meta name="description" content="Full-screen live camera with fog-clearing filters.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@600;800&display=swap">
@@ -32,7 +36,10 @@ button:focus-visible,[role=slider]:focus-visible{outline:3px solid #fff;outline-
 #lenses svg{display:block;width:100%;height:100%}
 #lenses [aria-pressed=true] i{border-color:var(--y);box-shadow:0 0 0 3px var(--y);transform:scale(1.1)}
 #lenses [aria-pressed=true]{color:var(--y)}
-#ask{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center;background:#000}
+#lock{position:absolute;inset:0;z-index:5;touch-action:none}
+#exit{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right))}
+body.clean #top,body.clean #lenses,body.clean .tag{display:none}
+#ask{z-index:6;position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center;background:#000}
 #ask p{margin:0;max-width:34ch;font-size:18px}
 #ask button{background:var(--y);color:var(--ink);font-weight:800;font-size:18px;border-radius:28px;padding:16px 28px 13px}
 @media(max-height:430px){#lenses{padding-top:14px}#lenses i{width:46px;height:46px}}
@@ -47,9 +54,11 @@ button:focus-visible,[role=slider]:focus-visible{outline:3px solid #fff;outline-
 <span class="tag" id="tA" hidden>Original</span><span class="tag" id="tB" hidden>Filtered</span>
 <div id="top">
   <button id="cmp" class="pill" aria-pressed="false">Compare</button>
-  <button id="flip" class="pill" hidden>Flip camera</button>
+  <span><button id="flip" class="pill" hidden>Flip camera</button>
+  <button id="full" class="pill">Full screen</button></span>
 </div>
 <div id="lenses" role="group" aria-label="Filters"></div>
+<div id="lock" hidden><button id="exit" class="pill" hidden>Exit full screen</button></div>
 <div id="ask"><p id="msg" role="status">Allow the camera to begin</p><button id="start" hidden>Open camera</button></div>
 <script>
 {
@@ -57,8 +66,8 @@ const $=i=>document.getElementById(i), out=$('out');
 const gl=out.getContext('webgl2',{alpha:false,antialias:false});
 const say=(t,btn)=>{$('ask').hidden=!t;$('msg').textContent=t||'';$('start').hidden=!btn};
 
-/* ---------- filters: [fog removal, brightness, local detail, colour, sharpness] in percent ---------- */
-const lenses=[['Original',null,0],['Light fog',[70,100,20,110,20],.35],['Fog',[90,100,35,115,30],.55],['Dense fog',[98,110,60,125,40],.8],['Night fog',[80,170,40,100,10],.4],['Smog',[88,108,40,140,25],.5],['Rain mist',[78,118,55,112,45],.45]];
+/* ---------- filters: [fog removal, brightness, local detail, colour, sharpness, adaptive contrast, thinnest view kept] in percent ---------- */
+const lenses=[['Original',null,0],['Light fog',[75,105,20,112,25,35,14],.35],['Fog',[92,108,35,118,35,55,9],.55],['Dense fog',[100,112,45,112,40,66,6],.8],['Night fog',[82,150,30,105,15,70,12],.4],['Smog',[92,110,40,130,30,60,8],.5],['Rain mist',[82,115,45,115,45,65,11],.45]];
 const sky={'Night fog':['#1b2340','#3a4468'],'Smog':['#d9b98a','#c9a877'],'Rain mist':['#8fa3ad','#a9bac2']};
 $('lenses').innerHTML=lenses.map(([n,,f],i)=>{const [a,b]=sky[n]||['#7db4dc','#dfe7ea'];return `<button data-i="${i}" aria-pressed="false"><i><svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" fill="${a}"/><path d="M0 34 18 18 32 30 44 20 60 34V60H0Z" fill="#4a6472"/><path d="M0 38H60V60H0Z" fill="#3f6b2c"/><path d="M28 38H32L46 60H14Z" fill="#33333a"/><path d="M29.500 42h1l1 6h-3zM28 52h4l1 8h-6z" fill="#fff"/><rect width="60" height="60" fill="${b}" opacity="${f}"/></svg></i>${n}</button>`}).join('');
 let cur=2,S=lenses[cur][1],compare=false,split=.5;
@@ -82,12 +91,26 @@ st.addEventListener('pointerdown',e=>{x0=e.clientX;st.setPointerCapture(e.pointe
 st.addEventListener('pointermove',e=>{if(x0!==null&&compare&&S)move(e)});
 st.addEventListener('pointerup',e=>{const d=e.clientX-x0;if(x0!==null&&!(compare&&S)&&Math.abs(d)>45)pick(cur+(d<0?1:-1));x0=null});
 st.addEventListener('pointercancel',()=>x0=null);
-addEventListener('keydown',e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(!d)return;e.preventDefault();if(e.target===$('split')){split=Math.min(1,Math.max(0,split+d*.02));paint()}else pick(cur+d)});
+addEventListener('keydown',e=>{if(clean)return;const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(!d)return;e.preventDefault();if(e.target===$('split')){split=Math.min(1,Math.max(0,split+d*.02));paint()}else pick(cur+d)});
 
-/* ---------- full screen: browsers only allow hiding their bars after a tap, so use the first one ---------- */
-const root=document.documentElement,fsGo=root.requestFullscreen||root.webkitRequestFullscreen;
-let asked=false;
-addEventListener('click',()=>{if(asked||!stream||!fsGo)return;asked=true;try{Promise.resolve(fsGo.call(root,{navigationUI:'hide'})).catch(()=>{})}catch{}});
+/* ---------- full screen: like a video. Everything is hidden and locked; a tap shows Exit for 4 seconds ---------- */
+const root=document.documentElement,fsGo=root.requestFullscreen||root.webkitRequestFullscreen,fsOut=document.exitFullscreen||document.webkitExitFullscreen;
+const fsOn=()=>document.fullscreenElement||document.webkitFullscreenElement;
+let clean=false,exitT;
+const peek=()=>{$('exit').hidden=false;clearTimeout(exitT);exitT=setTimeout(()=>$('exit').hidden=true,4000)};
+function setClean(on){
+  clean=on;document.body.classList.toggle('clean',on);$('lock').hidden=!on;
+  if(on){peek();if(fsGo&&!fsOn())try{Promise.resolve(fsGo.call(root,{navigationUI:'hide'})).catch(()=>{})}catch{}}
+  else{if(fsOn())try{Promise.resolve(fsOut.call(document)).catch(()=>{})}catch{}pick(cur,true);$('full').focus({preventScroll:true})}
+}
+$('full').onclick=()=>setClean(true);
+$('exit').onclick=e=>{e.stopPropagation();setClean(false)};
+$('lock').onclick=peek;
+addEventListener('keydown',e=>{if(clean&&e.key==='Escape')setClean(false);else if(clean)peek()});
+for(const n of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(n,()=>{if(!fsOn()&&clean)setClean(false)});
+/* keep the screen awake while the camera runs */
+const awake=()=>{if(stream&&!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})};
+document.addEventListener('visibilitychange',awake);
 
 /* ---------- camera ---------- */
 let stream=null,facing='environment',mirror=false,request=0;
@@ -100,7 +123,7 @@ async function startCam(){
     if(id!==request){s.getTracks().forEach(t=>t.stop());return}
     const tr=s.getVideoTracks()[0];tr.addEventListener('ended',()=>{if(stream===s){stream=null;say('The camera stopped.',true)}});
     video.srcObject=s;await video.play();if(id!==request)return;
-    stream=s;mirror=tr.getSettings?.().facingMode==='user';fresh();say('');pick(cur,true);
+    stream=s;mirror=tr.getSettings?.().facingMode==='user';fresh();say('');pick(cur,true);awake();
     const d=await navigator.mediaDevices.enumerateDevices();if(id===request)$('flip').hidden=d.filter(x=>x.kind==='videoinput').length<2;
   }catch(e){if(id===request)say({NotAllowedError:'Camera access is off. Allow it in your browser’s site settings, then tap below.',NotFoundError:'No camera was found on this device.',NotReadableError:'Another app is using the camera. Close it, then tap below.'}[e.name]||'The camera could not start. Tap below to try again.',true)}
 }
@@ -121,17 +144,32 @@ const FS={
  mom:`void main(){vec2 s=texture(a,v).rg;o=vec4(s.r,s.g,s.r*s.g,s.r*s.r);}`,
  box:`void main(){vec4 s=vec4(0);for(int i=-12;i<=12;i++)s+=texture(a,v+px*float(i));o=s/25.;}`,
  ab:`void main(){vec4 m=texture(a,v);float k=(m.b-m.r*m.g)/(max(m.a-m.r*m.r,0.)+.0006);o=vec4(k,m.g-k*m.r,m.r,1);}`,
- fin:`uniform float om,br,de,co,sh,sp,lo,hi,raw;uniform int md;
- vec3 ramp(float x){return x<.5?mix(vec3(.09,.09,.06),vec3(.77,.15,.11),x*2.):mix(vec3(.77,.15,.11),vec3(.98,.82,.2),x*2.-1.);}
+ fin:`uniform float om,br,de,co,sh,lo,hi,raw,fl;
  void main(){vec3 I=texture(a,v).rgb;float l=L(I);vec3 m=texture(b,v).rgb;
-  float d=clamp(m.r*l+m.g,0.,1.),t=max(1.-om*d,.1);
-  if(md==2||(md==0&&v.x<sp)){o=vec4(I,1);return;}
-  if(md==3){o=vec4(ramp(d),1);return;}
-  vec3 J=(I-A)/t+A;
-  float q=max(t,.3),lap=4.*l-L(texture(a,v+vec2(px.x,0)).rgb)-L(texture(a,v-vec2(px.x,0)).rgb)-L(texture(a,v+vec2(0,px.y)).rgb)-L(texture(a,v-vec2(0,px.y)).rgb);
-  J+=de*(l-m.b)/q+sh*lap/q;
+  float d=clamp(m.r*l+m.g,0.,1.),t=max(1.-om*d,fl);
+  /* thick fog magnifies grain, so smooth similar neighbours there and sharpen less */
+  float hz=1.-smoothstep(.15,.8,t),ws=1.;vec3 av=I;
+  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){if(x==0&&y==0)continue;vec3 n=texture(a,v+px*vec2(x,y)).rgb;float e=(L(n)-l)/.05,g=exp(-e*e);av+=n*g;ws+=g;}
+  av/=ws;I=mix(l,L(av),hz)+av-L(av);float lf=mix(l,L(av),hz);
+  vec3 J=(I-A)/t+mix(A,vec3(L(A)),.7);
+  float q=max(t,.22),lap=4.*l-L(texture(a,v+vec2(px.x,0)).rgb)-L(texture(a,v-vec2(px.x,0)).rgb)-L(texture(a,v+vec2(0,px.y)).rgb)-L(texture(a,v-vec2(0,px.y)).rgb);
+  J+=de*(lf-m.b)/q+sh*lap*(1.-.85*hz)/q;
   if(raw<.5){J=clamp((J-lo)/(hi-lo),0.,1.);J=pow(J,vec3(1./br));J=mix(vec3(L(J)),J,co);}
-  o=vec4(clamp(J,0.,1.),1);}`};
+  o=vec4(clamp(J,0.,1.),1);}`,
+ /* average still areas over time to remove sensor noise; moving areas use the new frame */
+ tmp:`uniform float keep;void main(){vec3 n=texture(a,v).rgb,p=texture(b,v).rgb;vec3 d=vec3(0);
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 q=v+px*1.5*vec2(x,y);d+=texture(a,q).rgb-texture(b,q).rgb;}
+  float m=length(d/9.);o=vec4(mix(n,p,keep*(1.-smoothstep(.012,.045,m))),1);}`,
+ copy:`void main(){o=texture(a,v);}`,
+ /* a = cleared frame, b = tone curves (one row per tile), c = raw frame */
+ show:`uniform float am,sp;uniform int md;
+ float cv(vec2 k,float l){k=clamp(k,vec2(0),vec2(7,5));return texture(b,vec2((l*63.+.5)/64.,(k.y*8.+k.x+.5)/48.)).r;}
+ void main(){if(md==2||(md==0&&v.x<sp)){o=texture(c,v);return;}
+  vec3 J=texture(a,v).rgb;float l=L(J);vec2 p=v*vec2(8,6)-.5,k=floor(p),f=p-k;
+  float g=mix(mix(cv(k,l),cv(k+vec2(1,0),l),f.x),mix(cv(k+vec2(0,1),l),cv(k+vec2(1,1),l),f.x),f.y);
+  g=mix(l,g,am);J*=clamp((g+.02)/(l+.02),.4,3.5);
+  float n=min(L(J),1.),x=max(J.r,max(J.g,J.b));if(x>1.)J=mix(vec3(n),J,(1.-n)/max(x-n,.001));
+  float z=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;o=vec4(clamp(J+z/255.,0.,1.),1);}`};
 function initGL(){
   hf=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
   const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x};
@@ -141,7 +179,7 @@ out vec2 v;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);v=p;gl_Posi
     gl.attachShader(p,sh(gl.FRAGMENT_SHADER,HEAD+FS[k]));gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const loc={};P[k]={p,u:n=>n in loc?loc[n]:loc[n]=gl.getUniformLocation(p,n)}}
-  vao=gl.createVertexArray();gl.bindVertexArray(vao);srcTex=tex();
+  vao=gl.createVertexArray();gl.bindVertexArray(vao);srcTex=tex();lutTex=tex();
 }
 function tex(){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);for(const [k,x] of [['MIN_FILTER','LINEAR'],['MAG_FILTER','LINEAR'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[x]);return t}
 function target(W,H,f){const t=tex();f?gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.HALF_FLOAT,null):gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,W,H,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
@@ -156,11 +194,23 @@ let box={x:0,w:1,s:1};
 function fit(){if(!W)return;const s=$('stage'),sw=s.clientWidth,sh=s.clientHeight,k=Math.max(sw/W,sh/H),c=out.style;
   box={x:(sw-W*k)/2,w:W*k,s:sw};c.width=W*k+'px';c.height=H*k+'px';c.left=box.x+'px';c.top=(sh-H*k)/2+'px'}
 new ResizeObserver(fit).observe($('stage'));
+/* contrast-limited adaptive histogram equalisation: each tile of the picture gets its own tone curve */
+let hist=false,lutTex,lut=new Float32Array(48*64),mb=new Uint8Array(256*144*4);
+function curves(){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,T.m.b);gl.readPixels(0,0,256,144,gl.RGBA,gl.UNSIGNED_BYTE,mb);
+  const h=new Float32Array(48*64),cnt=256*144/48,clip=cnt/64*3.2,e=first?1:.22;
+  for(let y=0,i=0;y<144;y++)for(let x=0;x<256;x++,i+=4)h[((y/24|0)*8+(x>>5))*64+Math.min(63,(.299*mb[i]+.587*mb[i+1]+.114*mb[i+2])/4|0)]++;
+  for(let t=0;t<48;t++){let ex=0,c=0;const o=t*64;
+    for(let k=0;k<64;k++){const z=h[o+k]-clip;if(z>0){ex+=z;h[o+k]=clip}}
+    for(let k=0;k<64;k++){const z=h[o+k]+ex/64;c+=z;lut[o+k]+=((c-z/2)/cnt-lut[o+k])*e}}
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,lutTex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R16F,64,48,0,gl.RED,gl.FLOAT,lut);
+}
 function size(sw,sh){
   const k=Math.min(1,1280/Math.max(sw,sh)),nW=Math.round(sw*k),nH=Math.round(sh*k);if(nW===W&&nH===H)return;
   W=out.width=nW;H=out.height=nH;const j=Math.min(1,360/Math.max(W,H));w=Math.max(1,Math.round(W*j));h=Math.max(1,Math.round(H*j));
   for(const k in T){gl.deleteTexture(T[k].t);gl.deleteFramebuffer(T[k].b)}
-  T={x:target(w,h,hf),y:target(w,h,hf),s:target(64,48,false)};fit();
+  T={x:target(w,h,hf),y:target(w,h,hf),s:target(64,48,false),j:target(W,H,hf),p:target(W,H,hf),q:target(W,H,hf),m:target(256,144,false)};hist=false;fit();
 }
 /* prepared frame: scales the source down and mirrors the front camera */
 const buf=document.createElement('canvas'),bc=buf.getContext('2d');
@@ -184,21 +234,25 @@ function render(){
   const look=tick++%12===0;if(look)airlight();
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,srcTex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,buf);
-  const {x,y,s}=T,ph=[1/w,0],pv=[0,1/h];
-  pass('prep',[srcTex],x,ph);pass('mini',[x.t],y,ph);pass('mini',[y.t],x,pv);
+  [T.p,T.q]=[T.q,T.p];
+  pass('tmp',[srcTex,T.q.t],T.p,[1/W,1/H],u=>gl.uniform1f(u('keep'),hf&&hist&&!first?.85:0));hist=true;
+  const now=T.p.t,{x,y,s}=T,ph=[1/w,0],pv=[0,1/h];
+  pass('prep',[now],x,ph);pass('mini',[x.t],y,ph);pass('mini',[y.t],x,pv);
   pass('mom',[x.t],y,ph);pass('box',[y.t],x,ph);pass('box',[x.t],y,pv);
   pass('ab',[y.t],x,ph);pass('box',[x.t],y,ph);pass('box',[y.t],x,pv);
-  const F=S||[0,100,0,100,0],fin=(to,md,raw)=>pass('fin',[srcTex,x.t],to,[1/W,1/H],u=>{
+  const F=S||[0,100,0,100,0,0,100],fin=(to,raw)=>pass('fin',[now,x.t],to,[1/W,1/H],u=>{
     gl.uniform1f(u('om'),F[0]/100*.98);gl.uniform1f(u('br'),F[1]/100);gl.uniform1f(u('de'),F[2]/100*.8);gl.uniform1f(u('co'),F[3]/100);gl.uniform1f(u('sh'),F[4]/100*.8);
-    gl.uniform1f(u('sp'),(split*box.s-box.x)/box.w);gl.uniform1f(u('lo'),lo);gl.uniform1f(u('hi'),hi);gl.uniform1f(u('raw'),raw);gl.uniform1i(u('md'),md)});
+    gl.uniform1f(u('fl'),F[6]/100);gl.uniform1f(u('lo'),lo);gl.uniform1f(u('hi'),hi);gl.uniform1f(u('raw'),raw);});
   if(look&&S){
     /* automatic levels: stretch the 1st to 99th percentile, eased so the picture doesn't flicker */
-    fin(s,1,1);const v=read().sort((p,q)=>p-q),e=first?1:.2;
+    fin(s,1);const v=read().sort((p,q)=>p-q),e=first?1:.2;
     const nl=Math.min(.35,v[Math.floor(N*.01)]/255),nh=Math.max(nl+.25,v[Math.floor(N*.99)]/255);
     lo+=(nl-lo)*e;hi+=(nh-hi)*e;
-    first=false;
+    
   }
-  fin(null,!S?2:compare?0:1,0);
+  fin(T.j,0);
+  if(S&&(first||tick%5===0)){pass('copy',[T.j.t],T.m,[0,0]);curves();first=false}
+  pass('show',[T.j.t,lutTex,srcTex],null,[0,0],u=>{gl.uniform1f(u('am'),F[5]/100);gl.uniform1f(u('sp'),(split*box.s-box.x)/box.w);gl.uniform1i(u('md'),!S?2:compare?0:1)});
 }
 let dead=false;
 function loop(){if(dead)return;if(!document.hidden)try{render()}catch(e){dead=true;say('The filter stopped. Reload the page. ('+e.message+')');return}requestAnimationFrame(loop)}
