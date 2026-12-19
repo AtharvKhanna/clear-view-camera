@@ -37,6 +37,7 @@ button:focus-visible,[role=slider]:focus-visible{outline:3px solid #fff;outline-
 #lenses [aria-pressed=true] i{border-color:var(--y);box-shadow:0 0 0 3px var(--y);transform:scale(1.1)}
 #lenses [aria-pressed=true]{color:var(--y)}
 #lock{position:absolute;inset:0;z-index:5;touch-action:none}
+#feed{position:absolute;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 #exit{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right))}
 body.clean #top,body.clean #lenses,body.clean .tag{display:none}
 #ask{z-index:6;position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center;background:#000}
@@ -51,6 +52,7 @@ body.clean #top,body.clean #lenses,body.clean .tag{display:none}
   <canvas id="out"></canvas>
   <div id="split" role="slider" tabindex="0" aria-label="Before and after divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden></div>
 </main>
+<video id="feed" muted playsinline disableremoteplayback aria-hidden="true" tabindex="-1"></video>
 <span class="tag" id="tA" hidden>Original</span><span class="tag" id="tB" hidden>Filtered</span>
 <div id="top">
   <button id="cmp" class="pill" aria-pressed="false">Compare</button>
@@ -103,7 +105,32 @@ function setClean(on){
   if(on){peek();if(fsGo&&!fsOn())try{Promise.resolve(fsGo.call(root,{navigationUI:'hide'})).catch(()=>{})}catch{}}
   else{if(fsOn())try{Promise.resolve(fsOut.call(document)).catch(()=>{})}catch{}pick(cur,true);$('full').focus({preventScroll:true})}
 }
-$('full').onclick=()=>setClean(true);
+/* iPhone: pages can't cover Safari's bars or the clock, only a real video can. So the filtered picture is
+   copied into a screen-shaped canvas, streamed into a <video>, and that opens in the phone's own player. */
+const feed=$('feed'),native=/iPhone|iPod/.test(navigator.userAgent)&&!!feed.webkitEnterFullscreen&&!!out.captureStream;
+const fc=document.createElement('canvas'),fx=native&&fc.getContext('2d',{alpha:false});
+let inFeed=false,fed=0;
+const playFeed=()=>{const p=feed.play();return p?p.catch(()=>{}):Promise.resolve()};
+function feedFrame(){
+  if(!native||(!inFeed&&fed++%10))return; /* only a trickle of frames until it is opened */
+  const a=Math.max(screen.width,screen.height),b=Math.min(screen.width,screen.height),wide=innerWidth>innerHeight,k=1280/a;
+  const w=2*Math.round((wide?a:b)*k/2),h=2*Math.round((wide?b:a)*k/2);
+  if(fc.width!==w||fc.height!==h){fc.width=w;fc.height=h}
+  const z=Math.max(w/out.width,h/out.height),dw=out.width*z,dh=out.height*z;
+  fx.drawImage(out,(w-dw)/2,(h-dh)/2,dw,dh);
+  if(compare&&S){fx.fillStyle='#f5c518';fx.fillRect(split*w-3,0,6,h)}
+  if(!feed.srcObject){feed.muted=true;feed.srcObject=fc.captureStream(30);playFeed()}
+}
+const splitAt=()=>{ /* divider position inside the camera picture */
+  if(!inFeed)return(split*box.s-box.x)/box.w;
+  const z=Math.max(fc.width/W,fc.height/H),dw=W*z;return(split*fc.width-(fc.width-dw)/2)/dw};
+function openFeed(){
+  try{if(feed.readyState<1)throw 0;inFeed=true;playFeed();feed.webkitEnterFullscreen()}
+  catch{inFeed=false;playFeed();setClean(true)}
+}
+feed.addEventListener('webkitbeginfullscreen',()=>{inFeed=true;playFeed();video.play().catch(()=>{})});
+feed.addEventListener('webkitendfullscreen',()=>{inFeed=false;setTimeout(()=>{playFeed();video.play().catch(()=>{})},300)});
+$('full').onclick=()=>native?openFeed():setClean(true);
 $('exit').onclick=e=>{e.stopPropagation();setClean(false)};
 $('lock').onclick=peek;
 addEventListener('keydown',e=>{if(clean&&e.key==='Escape')setClean(false);else if(clean)peek()});
@@ -252,10 +279,15 @@ function render(){
   }
   fin(T.j,0);
   if(S&&(first||tick%5===0)){pass('copy',[T.j.t],T.m,[0,0]);curves();first=false}
-  pass('show',[T.j.t,lutTex,srcTex],null,[0,0],u=>{gl.uniform1f(u('am'),F[5]/100);gl.uniform1f(u('sp'),(split*box.s-box.x)/box.w);gl.uniform1i(u('md'),!S?2:compare?0:1)});
+  pass('show',[T.j.t,lutTex,srcTex],null,[0,0],u=>{gl.uniform1f(u('am'),F[5]/100);gl.uniform1f(u('sp'),splitAt());gl.uniform1i(u('md'),!S?2:compare?0:1)});
+  feedFrame();
 }
 let dead=false;
-function loop(){if(dead)return;if(!document.hidden)try{render()}catch(e){dead=true;say('The filter stopped. Reload the page. ('+e.message+')');return}requestAnimationFrame(loop)}
+let last=0;
+function step(){if(dead||(document.hidden&&!inFeed))return;last=performance.now();try{render()}catch(e){dead=true;say('The filter stopped. Reload the page. ('+e.message+')')}}
+function loop(){if(dead)return;step();requestAnimationFrame(loop)}
+/* the phone's player can pause animation frames, so a timer takes over there */
+setInterval(()=>{if(inFeed&&performance.now()-last>60)step()},33);
 if(!gl)say('This browser does not support WebGL 2, which the filter needs. Try a recent Chrome, Edge, Firefox or Safari.');
 else try{
   out.addEventListener('webglcontextlost',()=>{dead=true;say('The graphics chip was reset. Reload the page to continue.')});
