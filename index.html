@@ -112,10 +112,14 @@ function setClean(on){
    canvas.captureStream() plays as black on iPhone (WebKit bug 181663), so a worker builds the track
    frame by frame with VideoTrackGenerator (Safari 18 and later). */
 const feed=$('feed'),phone=/iPhone|iPod/.test(navigator.userAgent);
-let native=phone&&!!feed.webkitEnterFullscreen&&!!window.VideoFrame&&!!window.Worker;
+/* opened from the Home Screen icon there are no browser bars, so the page itself can cover the whole screen */
+const app=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+if(app&&phone){const tall=()=>{const a=Math.max(screen.width,screen.height),b=Math.min(screen.width,screen.height);document.body.style.height=(innerWidth>innerHeight?b:a)+'px'};tall();addEventListener('resize',tall)}
+let native=phone&&!app&&!!feed.webkitEnterFullscreen&&!!window.VideoFrame&&!!window.Worker;
 const fc=document.createElement('canvas'),fx=fc.getContext('2d',{alpha:false,willReadFrequently:false});
-{const a=Math.max(screen.width,screen.height),b=Math.min(screen.width,screen.height);fc.height=1280;fc.width=2*Math.round(1280*b/a/2)}
-let inFeed=false,fed=0,flying=0,shown=0,noteT;
+{const a=Math.max(screen.width,screen.height),b=Math.min(screen.width,screen.height);/* the player keeps 49 points clear at the top and bottom of tall phones; this shape then reaches both side edges */
+ fc.height=1280;fc.width=2*Math.round(1280*b/(a/b>2?a-98:a)/2)}
+let hintTill=0,inFeed=false,fed=0,flying=0,shown=0,noteT;
 const note=t=>{$('note').textContent=t;$('note').hidden=!t;clearTimeout(noteT);noteT=setTimeout(()=>$('note').hidden=true,9000)};
 const playFeed=()=>{const p=feed.play();return p?p.catch(()=>{}):Promise.resolve()};
 let maker=null;
@@ -136,6 +140,10 @@ function feedFrame(){
   const w=fc.width,h=fc.height,z=Math.max(w/out.width,h/out.height),dw=out.width*z,dh=out.height*z;
   fx.drawImage(out,(w-dw)/2,(h-dh)/2,dw,dh);
   if(compare&&S){fx.fillStyle='#f5c518';fx.fillRect(split*w-3,0,6,h)}
+  if(inFeed&&performance.now()<hintTill){
+    fx.font='600 '+w*.038+'px Arial, sans-serif';fx.textAlign='center';fx.textBaseline='middle';
+    const t='Spread two fingers to fill the screen',tw=fx.measureText(t).width+w*.07;
+    fx.fillStyle='#f5c518';fx.fillRect((w-tw)/2,h*.74,tw,h*.055);fx.fillStyle='#17160f';fx.fillText(t,w/2,h*.768)}
   try{const f=new VideoFrame(fc,{timestamp:Math.round(performance.now()*1000)});flying++;maker.postMessage(f,[f])}catch{native=false}
 }
 /* is the video really showing the picture? compare its brightness with what was sent */
@@ -148,14 +156,14 @@ const splitAt=()=>{ /* divider position inside the camera picture */
 const tip='To hide the bars on iPhone: tap Share, then Add to Home Screen, and open it from there.';
 function openFeed(){
   if(!working()){playFeed();setClean(true);return note(tip)}
-  try{inFeed=true;shown=0;playFeed();feed.webkitEnterFullscreen()}catch{inFeed=false;setClean(true);note(tip)}
+  try{inFeed=true;shown=0;hintTill=performance.now()+7000;playFeed();feed.webkitEnterFullscreen()}catch{inFeed=false;setClean(true);note(tip)}
 }
 const count=()=>{shown++;if(inFeed)feed.requestVideoFrameCallback?.(count)};
 feed.addEventListener('webkitbeginfullscreen',()=>{inFeed=true;playFeed();video.play().catch(()=>{});feed.requestVideoFrameCallback?.(count)});
 feed.addEventListener('webkitendfullscreen',()=>{inFeed=false;
   if(feed.requestVideoFrameCallback&&shown<3){native=false;note('The iPhone player got no picture ('+shown+' frames). '+tip)}
   setTimeout(()=>{playFeed();video.play().catch(()=>{})},300)});
-$('full').onclick=()=>{if(native)return openFeed();setClean(true);if(phone&&!navigator.standalone)note(tip)};
+$('full').onclick=()=>{if(native)return openFeed();setClean(true);if(phone&&!app)note(tip)};
 $('exit').onclick=e=>{e.stopPropagation();setClean(false)};
 $('lock').onclick=peek;
 addEventListener('keydown',e=>{if(clean&&e.key==='Escape')setClean(false);else if(clean)peek()});
