@@ -2,6 +2,8 @@
 
 Live camera page that reduces fog and haze in real time.
 
+**[Try the live demo](https://atharvkhanna.github.io/clear-view-camera/)** and allow the camera when asked.
+
 **For education only. Do not use it for driving or any other safety decision.**
 
 ## Features
